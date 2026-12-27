@@ -16,10 +16,26 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { AlertSettingsPopover } from '../components/AlertSettingsPopover';
+import { AlertToastStack, type AlertToastItem } from '../components/AlertToastStack';
 import { CustomerSimulatorPane } from '../components/CustomerSimulatorPane';
 import { EvalAndCostView } from '../components/EvalAndCostView';
 import { SafetyAndToolsDrawer } from '../components/SafetyAndToolsDrawer';
 import { TakeoverMacroBar } from '../components/TakeoverMacroBar';
+import {
+  getNotificationPermissionState,
+  playAlertChime,
+  requestDesktopNotificationPermission,
+  showDesktopNotification,
+  type DesktopPermissionState,
+} from '../lib/alert-audio';
+import {
+  detectNewAlertCandidates,
+  loadAlertPrefs,
+  saveAlertPrefs,
+  type AlertPrefs,
+  type ConvSnapshot,
+} from '../lib/alert-prefs';
 import { buildQueueCsv, downloadCsvFile } from '../lib/csv-export';
 import { getSlaStatus, sortConversations, type QueueSortMode } from '../lib/sla';
 import type {
@@ -90,8 +106,11 @@ function BarBreakdown({ title, data }: { title: string; data: Record<string, num
               </div>
               <div className="h-2 w-full bg-[#EDE5D5] rounded-xs overflow-hidden border border-[#141311]/10">
                 <div
-                  className={`h-full ${BAR_PALETTE[idx % BAR_PALETTE.length]} transition-all duration-500 ease-out`}
-                  style={{ width: `${Math.max(5, Math.round((count / max) * 100))}%` }}
+                  style={{
+                    width: `${Math.max(5, Math.round((count / max) * 100))}%`,
+                    animationDelay: `${idx * 65}ms`,
+                  }}
+                  className={`h-full animate-bar-grow ${BAR_PALETTE[idx % BAR_PALETTE.length]} transition-all duration-500 ease-out`}
                 />
               </div>
             </div>
@@ -139,6 +158,18 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
   const [seedingDemo, setSeedingDemo] = useState(false);
   const [generatingKey, setGeneratingKey] = useState(false);
 
+  // Audio & desktop alert preferences + live notification state
+  const [alertPrefs, setAlertPrefs] = useState<AlertPrefs>(() => loadAlertPrefs());
+  const [alertsOpen, setAlertsOpen] = useState(false);
+  const [notifPermission, setNotifPermission] = useState<DesktopPermissionState>(() =>
+    getNotificationPermissionState()
+  );
+  const [isPlayingChime, setIsPlayingChime] = useState(false);
+  const [bellPulseKey, setBellPulseKey] = useState(0);
+  const [unreadAlertCount, setUnreadAlertCount] = useState(0);
+  const [alertToasts, setAlertToasts] = useState<AlertToastItem[]>([]);
+  const [flashedIds, setFlashedIds] = useState<Set<string>>(() => new Set());
+
   // Create Sandbox NDR modal
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newReason, setNewReason] = useState<ReasonCode>('CUSTOMER_NOT_REACHABLE');
@@ -150,7 +181,107 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
   const lastThreadStateRef = useRef<{ id: string | null; count: number }>({ id: null, count: 0 });
   const selectedIdRef = useRef<string | null>(null);
   const detailVersionRef = useRef(0);
+  const hasLoadedListRef = useRef(false);
+  const prevSnapshotsRef = useRef<Map<string, ConvSnapshot>>(new Map());
+  const alertPrefsRef = useRef<AlertPrefs>(alertPrefs);
+  const chimeTimerRef = useRef<number | null>(null);
+  const toastTimersRef = useRef<Map<string, number>>(new Map());
+  alertPrefsRef.current = alertPrefs;
   selectedIdRef.current = selectedId;
+
+  const dismissToast = useCallback((id: string) => {
+    const timer = toastTimersRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimersRef.current.delete(id);
+    }
+    setAlertToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const triggerChimeVisual = useCallback((shouldPlayAudio: boolean, prefsSnapshot: AlertPrefs) => {
+    setBellPulseKey((k) => k + 1);
+    if (shouldPlayAudio) {
+      playAlertChime(prefsSnapshot.chimeStyle, prefsSnapshot.volume);
+      setIsPlayingChime(true);
+      if (chimeTimerRef.current !== null) {
+        window.clearTimeout(chimeTimerRef.current);
+      }
+      chimeTimerRef.current = window.setTimeout(() => {
+        setIsPlayingChime(false);
+      }, 950);
+    }
+  }, []);
+
+  const pushToast = useCallback(
+    (item: AlertToastItem) => {
+      setAlertToasts((prev) => [item, ...prev].slice(0, 3));
+      const timer = window.setTimeout(() => {
+        dismissToast(item.id);
+      }, 6500);
+      toastTimersRef.current.set(item.id, timer);
+    },
+    [dismissToast]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (chimeTimerRef.current !== null) window.clearTimeout(chimeTimerRef.current);
+      for (const timer of toastTimersRef.current.values()) window.clearTimeout(timer);
+      toastTimersRef.current.clear();
+    };
+  }, []);
+
+  const updateAlertPrefs = useCallback((patch: Partial<AlertPrefs>) => {
+    setAlertPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      saveAlertPrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleToggleDesktop = useCallback(async () => {
+    const current = getNotificationPermissionState();
+    setNotifPermission(current);
+    if (current === 'unsupported' || current === 'denied') return;
+
+    if (alertPrefsRef.current.desktopEnabled && current === 'granted') {
+      updateAlertPrefs({ desktopEnabled: false });
+      return;
+    }
+
+    const result = current === 'granted' ? 'granted' : await requestDesktopNotificationPermission();
+    setNotifPermission(result);
+    updateAlertPrefs({ desktopEnabled: result === 'granted' });
+  }, [updateAlertPrefs]);
+
+  const handleTestAlert = useCallback(() => {
+    const prefsNow = alertPrefsRef.current;
+    triggerChimeVisual(prefsNow.audioEnabled, prefsNow);
+    const toastId = `test_${Date.now()}`;
+    const sampleConv = conversations[0];
+    pushToast({
+      id: toastId,
+      conversationId: sampleConv?.id ?? null,
+      awb: sampleConv?.awb ?? 'DLVSAMPLE001',
+      brand: sampleConv?.brand ?? 'boAt',
+      title: 'Test high-priority alert',
+      detail: `${prefsNow.audioEnabled ? 'Audio chime played' : 'Audio muted'} · ${
+        prefsNow.desktopEnabled && getNotificationPermissionState() === 'granted'
+          ? 'Desktop alert sent'
+          : 'In-app preview only'
+      }`,
+      isUrgent: true,
+    });
+    if (prefsNow.desktopEnabled) {
+      showDesktopNotification({
+        title: 'Dellivery NDR Desk — Test Alert',
+        body: sampleConv
+          ? `${sampleConv.awb} (${sampleConv.brand}) requires operator attention.`
+          : 'High-priority NDR desktop alerts are active.',
+        tag: 'dellivery-ndr-test',
+      });
+    }
+  }, [conversations, pushToast, triggerChimeVisual]);
 
   const fetchListAndOverview = useCallback(async () => {
     try {
@@ -174,6 +305,72 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
       setOverview(ovData);
       setConversations(listData.conversations);
       setPollError(null);
+
+      // Detect newly arrived or escalated high-priority NDR chats (skip initial load to avoid spam)
+      const activeFilterCount =
+        (filterStatus ? 1 : 0) +
+        (filterReason ? 1 : 0) +
+        (filterLang ? 1 : 0) +
+        (filterBrand ? 1 : 0) +
+        (filterNeedsHuman ? 1 : 0) +
+        (searchAwb.trim() ? 1 : 0);
+
+      if (activeFilterCount === 0) {
+        const prefsNow = alertPrefsRef.current;
+        const { candidates, nextSnapshots } = detectNewAlertCandidates({
+          prevSnapshots: prevSnapshotsRef.current,
+          nextList: listData.conversations,
+          triggerMode: prefsNow.triggerMode,
+          nowMs: Date.now(),
+          isInitialLoad: !hasLoadedListRef.current,
+        });
+        prevSnapshotsRef.current = nextSnapshots;
+        hasLoadedListRef.current = true;
+
+        if (candidates.length > 0) {
+          setUnreadAlertCount((c) => c + candidates.length);
+          triggerChimeVisual(prefsNow.audioEnabled, prefsNow);
+
+          const newlyFlashed = candidates.map((c) => c.conv.id);
+          setFlashedIds((prev) => {
+            const next = new Set(prev);
+            for (const id of newlyFlashed) next.add(id);
+            return next;
+          });
+          window.setTimeout(() => {
+            setFlashedIds((prev) => {
+              const next = new Set(prev);
+              for (const id of newlyFlashed) next.delete(id);
+              return next;
+            });
+          }, 4000);
+
+          for (const cand of candidates.slice(0, 2)) {
+            const detailText = cand.reasons.join(' · ');
+            pushToast({
+              id: `alert_${cand.conv.id}_${Date.now()}`,
+              conversationId: cand.conv.id,
+              awb: cand.conv.awb,
+              brand: cand.conv.brand,
+              title: cand.kind === 'escalated' ? 'Escalated to desk' : 'High-priority NDR',
+              detail: detailText,
+              isUrgent: cand.conv.state === 'NEEDS_HUMAN' || cand.kind === 'escalated' || cand.reasons.includes('SLA breached'),
+            });
+            if (prefsNow.desktopEnabled) {
+              showDesktopNotification({
+                title: `${cand.kind === 'escalated' ? 'Escalated NDR' : 'High-priority NDR'} · ${cand.conv.awb}`,
+                body: `${cand.conv.brand} — ${detailText}`,
+                tag: `ndr-${cand.conv.id}`,
+                onClick: () => {
+                  selectedIdRef.current = cand.conv.id;
+                  setSelectedId(cand.conv.id);
+                },
+              });
+            }
+          }
+        }
+      }
+
       if (!selectedIdRef.current && listData.conversations.length > 0) {
         const prioritized = sortConversations(listData.conversations, sortMode, Date.now());
         selectedIdRef.current = prioritized[0].id;
@@ -184,7 +381,17 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
     } finally {
       setLoading(false);
     }
-  }, [filterBrand, filterLang, filterNeedsHuman, filterReason, filterStatus, searchAwb, sortMode]);
+  }, [
+    filterBrand,
+    filterLang,
+    filterNeedsHuman,
+    filterReason,
+    filterStatus,
+    pushToast,
+    searchAwb,
+    sortMode,
+    triggerChimeVisual,
+  ]);
 
   const fetchDetail = useCallback(async (id: string) => {
     const reqVersion = detailVersionRef.current;
@@ -457,6 +664,20 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 w-full sm:w-auto">
+            <AlertSettingsPopover
+              open={alertsOpen}
+              onToggleOpen={() => setAlertsOpen((v) => !v)}
+              onClose={() => setAlertsOpen(false)}
+              prefs={alertPrefs}
+              onUpdatePrefs={updateAlertPrefs}
+              permissionState={notifPermission}
+              onToggleDesktop={handleToggleDesktop}
+              onTestAlert={handleTestAlert}
+              isPlayingChime={isPlayingChime}
+              bellPulseKey={bellPulseKey}
+              unreadCount={unreadAlertCount}
+              onClearUnread={() => setUnreadAlertCount(0)}
+            />
             <button
               type="button"
               onClick={() => setShowSafetyDrawer(true)}
@@ -545,11 +766,14 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
               ].map((kpi, idx) => (
                 <div
                   key={kpi.label}
-                  style={{ animationDelay: `${idx * 35}ms` }}
-                  className="animate-fade-up bg-[#FCF9F2] border border-[#141311]/20 rounded-lg px-3 py-2"
+                  style={{ animationDelay: `${idx * 45}ms` }}
+                  className="animate-fade-up kpi-card-lift bg-[#FCF9F2] border border-[#141311]/20 rounded-lg px-3 py-2"
                 >
                   <p className="text-[10.5px] font-bold uppercase tracking-wide text-[#534D45]">{kpi.label}</p>
-                  <p className={`font-poster font-black text-3xl leading-none tabular-nums mt-0.5 ${kpi.tone}`}>
+                  <p
+                    key={`${kpi.label}-${String(kpi.value)}`}
+                    className={`animate-kpi-pop font-poster font-black text-3xl leading-none tabular-nums mt-0.5 ${kpi.tone}`}
+                  >
                     {kpi.value}
                   </p>
                 </div>
@@ -743,7 +967,7 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
                     </div>
                   </div>
                 ) : (
-                  sortedConversations.map((c) => {
+                  sortedConversations.map((c, idx) => {
                     const stMeta = STATE_LABELS[c.state] || { label: c.state, colorClass: 'text-[#534D45]' };
                     const sla = getSlaStatus(c, nowMs);
                     const slaColor =
@@ -756,12 +980,16 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
                             : 'text-[#534D45]';
                     const active = c.id === selectedId;
                     const isUrgent = sla.tier === 'breached' || c.state === 'NEEDS_HUMAN';
+                    const isFlashed = flashedIds.has(c.id);
                     return (
                       <button
                         key={c.id}
                         type="button"
                         onClick={() => setSelectedId(c.id)}
+                        style={{ animationDelay: idx < 10 ? `${idx * 25}ms` : '0ms' }}
                         className={`w-full text-left px-3.5 py-3 transition-colors cursor-pointer ${
+                          isFlashed ? 'animate-row-flash' : idx < 10 ? 'animate-queue-row-in' : ''
+                        } ${
                           active
                             ? 'bg-[#E7F2EC]'
                             : isUrgent
@@ -1265,6 +1493,17 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
         overview={overview}
         onGenerateTmsKey={handleGenerateTmsKey}
         generatingKey={generatingKey}
+      />
+
+      {/* Animated High-Priority Alert Toasts */}
+      <AlertToastStack
+        items={alertToasts}
+        onDismiss={dismissToast}
+        onOpenConversation={(id) => {
+          selectedIdRef.current = id;
+          setSelectedId(id);
+          setActiveTab('desk');
+        }}
       />
     </div>
   );
