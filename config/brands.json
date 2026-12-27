@@ -1,0 +1,35 @@
+{
+  "opsContact": {
+    "team": "Dellivery NDR Ops Desk (Gurugram)",
+    "phone": "+91-80-4000-0199",
+    "email": "ndr-ops@dellivery.example",
+    "hours": "9:00 AM – 8:00 PM IST (Mon–Sat)"
+  },
+  "pricingAssumptions": {
+    "currency": "INR",
+    "usdToInr": 84,
+    "models": {
+      "gemini-helium": {
+        "inputUsdPerMillion": 0.10,
+        "outputUsdPerMillion": 0.40
+      },
+      "gemini-3.5-flash-lite": {
+        "inputUsdPerMillion": 0.05,
+        "outputUsdPerMillion": 0.20
+      }
+    },
+    "note": "Estimated blended token cost per rescued shipment; update when vendor billing rates change."
+  },
+  "brands": [
+    "Bewakoof",
+    "boAt",
+    "Bombay Shaving Co",
+    "Lenskart Lite",
+    "Mamaearth",
+    "Plum",
+    "Snitch",
+    "Sugar Cosmetics",
+    "The Souled Store",
+    "Wakefit"
+  ]
+}

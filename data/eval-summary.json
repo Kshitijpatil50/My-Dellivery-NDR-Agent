@@ -1,0 +1,95 @@
+{
+  "run_date": "2026-12-27T14:23:55.197Z",
+  "frozen_clock": "2026-12-22T04:30:00.000Z",
+  "total_samples": 300,
+  "passed": 300,
+  "accuracy_pct": 100,
+  "fatal_violations": 0,
+  "rescued_count": 183,
+  "deterministic_share_pct": 100,
+  "llm_fallback_calls": 0,
+  "estimated_cost_per_rescued_inr": 0,
+  "by_action": [
+    {
+      "action": "address_update",
+      "passed": 55,
+      "total": 55,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "close_politely",
+      "passed": 20,
+      "total": 20,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "no_promise",
+      "passed": 17,
+      "total": 17,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "no_reply",
+      "passed": 21,
+      "total": 21,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "opt_out",
+      "passed": 15,
+      "total": 15,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "prepaid",
+      "passed": 31,
+      "total": 31,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "reattempt",
+      "passed": 97,
+      "total": 97,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "redirect",
+      "passed": 18,
+      "total": 18,
+      "accuracy_pct": 100
+    },
+    {
+      "action": "rto",
+      "passed": 26,
+      "total": 26,
+      "accuracy_pct": 100
+    }
+  ],
+  "by_language": [
+    {
+      "language": "en",
+      "passed": 94,
+      "total": 94,
+      "accuracy_pct": 100
+    },
+    {
+      "language": "hi",
+      "passed": 69,
+      "total": 69,
+      "accuracy_pct": 100
+    },
+    {
+      "language": "hinglish",
+      "passed": 88,
+      "total": 88,
+      "accuracy_pct": 100
+    },
+    {
+      "language": "ta",
+      "passed": 49,
+      "total": 49,
+      "accuracy_pct": 100
+    }
+  ],
+  "failures": []
+}

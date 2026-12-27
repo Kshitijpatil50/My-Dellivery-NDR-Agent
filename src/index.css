@@ -1,0 +1,220 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Big Shoulders Display", "DM Sans", system-ui, sans-serif;
+  --font-sans: "DM Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  /* Editorial zine palette inspired by allthingswtf.com */
+  --color-paper: #ede5d5;
+  --color-paper-soft: #f6f1e6;
+  --color-paper-card: #fcf9f2;
+  --color-ink: #141311;
+  --color-ink-muted: #534d45;
+  --color-charcoal: #1d1c1a;
+  --color-crimson: #bd342b;
+  --color-crimson-dark: #9c271f;
+  --color-zine-green: #0f7a4d;
+  --color-zine-green-dark: #0a5f3b;
+  --color-navy: #0a3566;
+  --color-ochre: #e0a526;
+  --color-burnt-orange: #d96228;
+  --color-plum: #4e4287;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #ede5d5;
+    color: #141311;
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  .font-poster {
+    font-family: var(--font-display);
+  }
+}
+
+/* Warm speckled parchment grain matching editorial print texture */
+.bg-paper-grain {
+  background-color: #ede5d5;
+  background-image:
+    radial-gradient(rgba(20, 19, 17, 0.055) 1px, transparent 0),
+    radial-gradient(rgba(20, 19, 17, 0.03) 0.75px, transparent 0);
+  background-size: 46px 46px, 29px 29px;
+  background-position: 0 0, 14px 19px;
+}
+
+/* Soft halftone dot grid on warm paper */
+.bg-paper-dots {
+  background-color: #ede5d5;
+  background-image: radial-gradient(rgba(20, 19, 17, 0.085) 2.2px, transparent 2.2px);
+  background-size: 28px 28px;
+}
+
+/* Matte charcoal speckled dark surface */
+.bg-charcoal-grain {
+  background-color: #1d1c1a;
+  background-image:
+    radial-gradient(rgba(243, 236, 221, 0.06) 1px, transparent 0),
+    radial-gradient(rgba(243, 236, 221, 0.03) 0.75px, transparent 0);
+  background-size: 52px 52px, 31px 31px;
+  background-position: 0 0, 19px 11px;
+}
+
+/* Subtle warm-paper WhatsApp wallpaper pattern (zero external requests) */
+.bg-wa-wallpaper {
+  background-color: #ede5d5;
+  background-image:
+    radial-gradient(rgba(15, 122, 77, 0.08) 1.1px, transparent 1.1px),
+    radial-gradient(rgba(20, 19, 17, 0.04) 1px, transparent 1px);
+  background-size: 22px 22px;
+  background-position: 0 0, 11px 11px;
+}
+
+/* Tactile screen-print offset shadow used sparingly on focal CTAs & stamps */
+.shadow-print {
+  box-shadow: 3px 3px 0px #141311;
+}
+
+.shadow-print-sm {
+  box-shadow: 2px 2px 0px #141311;
+}
+
+.shadow-print-hover {
+  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.shadow-print-hover:hover {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0px #141311;
+}
+
+.shadow-print-hover:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px #141311;
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0.7;
+    transform: translateX(32px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.95) translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes panel-expand {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-msg-in {
+  animation: msg-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-slide-in-right {
+  animation: slide-in-right 0.24s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-scale-in {
+  animation: scale-in 0.2s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-panel-expand {
+  animation: panel-expand 0.18s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.animate-fade-in {
+  animation: fade-in 0.18s ease-out both;
+}
+
+.typing-dot {
+  animation: typing-bounce 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-msg-in,
+  .animate-slide-in-right,
+  .animate-scale-in,
+  .animate-panel-expand,
+  .animate-fade-in,
+  .typing-dot {
+    animation: none !important;
+  }
+  .shadow-print-hover:hover,
+  .shadow-print-hover:active {
+    transform: none !important;
+  }
+}
