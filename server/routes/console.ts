@@ -11,6 +11,8 @@ import { maskPii } from '../safety/mask.js';
 import { isOptOutMessage } from '../safety/opt-out.js';
 import { enforcePromiseGuard } from '../safety/promise-guard.js';
 import { TmsClient } from '../tms/client.js';
+import type { TmsKeyManager } from '../tms/key-manager.js';
+import { getPollStatus } from './tick.js';
 import { ReasonCodeSchema, type ConversationRecord } from '../types.js';
 import { promiseRefusalMessage } from '../agent/templates.js';
 
@@ -41,13 +43,21 @@ const TakeoverSchema = z.object({
   takeover: z.boolean(),
 });
 
-let cachedDemoApiKey: string | null = null;
-
-export function createConsoleHandlers(db: DbStore, tms: TmsClient, agent: AgentService) {
+export function createConsoleHandlers(
+  db: DbStore,
+  tms: TmsClient,
+  agent: AgentService,
+  keyManager: TmsKeyManager,
+  pollerConfig: { enabled: boolean; intervalMs: number } = { enabled: false, intervalMs: 60_000 }
+) {
   return {
     overview: async (_req: Request, res: Response): Promise<void> => {
-      const convs = await db.listConversations({ limit: 500 });
-      const usage = await db.listLlmUsage(500);
+      const [convs, usage, keyStatus, pollStatus] = await Promise.all([
+        db.listConversations({ limit: 500 }),
+        db.listLlmUsage(500),
+        keyManager.getStatus(),
+        getPollStatus(db),
+      ]);
 
       const contacted = convs.length;
       const resolved = convs.filter((c) => c.state === 'RESOLVED').length;
@@ -89,7 +99,25 @@ export function createConsoleHandlers(db: DbStore, tms: TmsClient, agent: AgentS
 
       res.json({
         storage_mode: getStorageMode(),
-        tms_configured: Boolean(process.env.TMS_API_KEY?.trim()),
+        tms_configured: keyStatus.configured,
+        tms_key_source: keyStatus.source,
+        tms_key_masked: keyStatus.masked,
+        tms_base_url: keyStatus.base_url,
+        poller: {
+          enabled: pollerConfig.enabled,
+          interval_ms: pollerConfig.intervalMs,
+          ...(pollStatus ?? {
+            last_poll_at: null,
+            last_status: 'unconfigured',
+            last_started: 0,
+            last_skipped: 0,
+            last_duplicates_ignored: 0,
+            last_reminders_processed: 0,
+            last_pages_scanned: 0,
+            last_next_page: null,
+            last_error: null,
+          }),
+        },
         metrics: {
           contacted,
           resolved,
@@ -250,6 +278,29 @@ export function createConsoleHandlers(db: DbStore, tms: TmsClient, agent: AgentS
       }
     },
 
+    provisionTmsKey: async (_req: Request, res: Response): Promise<void> => {
+      try {
+        if (process.env.TMS_API_KEY?.trim()) {
+          const status = await keyManager.getStatus();
+          res.status(200).json({
+            tms: status,
+            note: 'Server is using TMS_API_KEY from environment Secrets.',
+          });
+          return;
+        }
+        const { status } = await keyManager.provisionKey();
+        await db.setCursor('ndr_poll', { page: 1, updated_at: new Date().toISOString() });
+        res.status(201).json({
+          tms: status,
+          note: `Generated fresh sandbox TMS key (${status.masked}). Polling cursor reset to page 1.`,
+        });
+      } catch (err) {
+        res.status(502).json({
+          error: err instanceof Error ? err.message : 'Failed to generate TMS sandbox API key.',
+        });
+      }
+    },
+
     createSandboxNdr: async (req: Request, res: Response): Promise<void> => {
       const parsed = CreateSandboxNdrSchema.safeParse(req.body);
       if (!parsed.success) {
@@ -257,29 +308,8 @@ export function createConsoleHandlers(db: DbStore, tms: TmsClient, agent: AgentS
         return;
       }
 
-      const baseUrl = (process.env.TMS_BASE_URL || 'https://d2fx6o52qv8n2b.cloudfront.net').replace(/\/+$/, '');
-      let apiKey = process.env.TMS_API_KEY?.trim() || '';
-
       try {
-        if (!apiKey) {
-          if (cachedDemoApiKey) {
-            apiKey = cachedDemoApiKey;
-          } else {
-            // Lazily provision one sandbox tenant key for interactive demo testing when TMS_API_KEY isn't set
-            const tenantRes = await fetch(`${baseUrl}/v1/sandbox/tenants`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ name: `console-demo-${Date.now()}` }),
-              signal: AbortSignal.timeout(10_000),
-            });
-            if (!tenantRes.ok) {
-              throw new Error('Could not create sandbox tenant.');
-            }
-            const tenantBody = (await tenantRes.json()) as { api_key?: string };
-            apiKey = tenantBody.api_key || '';
-            if (apiKey) cachedDemoApiKey = apiKey;
-          }
-        }
+        const { apiKey } = await keyManager.getOrProvisionKey({ autoProvision: true });
         if (!apiKey) {
           res.status(502).json({ error: 'Sandbox tenant did not return an API key.' });
           return;

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Database, Download, ShieldCheck, X } from 'lucide-react';
-import type { Language, SafetyTestResponse } from '../types';
+import { Database, Download, KeyRound, ShieldCheck, X } from 'lucide-react';
+import type { Language, OverviewResponse, SafetyTestResponse } from '../types';
 
 interface SafetyAndToolsDrawerProps {
   open: boolean;
@@ -9,6 +9,9 @@ interface SafetyAndToolsDrawerProps {
   seeding: boolean;
   onExportCsv: () => void;
   filteredCount: number;
+  overview: OverviewResponse | null;
+  onGenerateTmsKey: () => Promise<void>;
+  generatingKey: boolean;
 }
 
 const SAMPLE_PROMPTS: Array<{ label: string; lang: Language; text: string }> = [
@@ -62,6 +65,9 @@ export function SafetyAndToolsDrawer({
   seeding,
   onExportCsv,
   filteredCount,
+  overview,
+  onGenerateTmsKey,
+  generatingKey,
 }: SafetyAndToolsDrawerProps) {
   const [sampleText, setSampleText] = useState(SAMPLE_PROMPTS[0].text);
   const [sampleLang, setSampleLang] = useState<Language>('en');
@@ -131,8 +137,65 @@ export function SafetyAndToolsDrawer({
         </header>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Quick Demo & Export Actions */}
+          {/* TMS Connection & Poller Status */}
           <section className="space-y-2.5">
+            <h3 className="font-poster font-black uppercase text-lg tracking-wide text-[#141311]">
+              TMS connection &amp; poller
+            </h3>
+            <div className="bg-[#FCF9F2] border border-[#141311]/25 rounded-lg p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#534D45] font-medium">Sandbox key</span>
+                <span className="font-mono font-semibold text-[#141311]">
+                  {overview?.tms_configured
+                    ? `${overview.tms_key_masked || 'connected'} (${overview.tms_key_source})`
+                    : 'Not connected'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[#534D45] font-medium">Background poller</span>
+                <span className="font-mono text-[#141311]">
+                  {overview?.poller.enabled
+                    ? `On · every ${Math.round(overview.poller.interval_ms / 1000)}s`
+                    : 'Paused'}
+                </span>
+              </div>
+              {overview?.poller.last_poll_at && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#534D45] font-medium">Last poll</span>
+                  <span className="font-mono text-[11px] text-[#141311]">
+                    {overview.poller.last_status} · +{overview.poller.last_started} / {overview.poller.last_duplicates_ignored} dup
+                  </span>
+                </div>
+              )}
+              {overview?.poller.last_error && (
+                <p className="text-[11px] text-[#7D1D17] bg-[#FDECE9] border border-[#BD342B]/40 rounded px-2 py-1">
+                  {overview.poller.last_error}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => void onGenerateTmsKey()}
+                disabled={generatingKey || overview?.tms_key_source === 'env'}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-bold text-[#FCF9F2] bg-[#141311] border border-[#141311] rounded-md hover:bg-[#0F7A4D] disabled:opacity-50 cursor-pointer transition-colors"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                {overview?.tms_key_source === 'env'
+                  ? 'Managed via environment secret'
+                  : generatingKey
+                    ? 'Generating...'
+                    : overview?.tms_configured
+                      ? 'Generate fresh sandbox key'
+                      : 'Generate sandbox TMS key'}
+              </button>
+              <p className="text-[10.5px] text-[#534D45] leading-snug">
+                Keys are provisioned and encrypted strictly on the server via{' '}
+                <span className="font-mono">POST /v1/sandbox/tenants</span>; raw keys never reach the browser.
+              </p>
+            </div>
+          </section>
+
+          {/* Quick Demo & Export Actions */}
+          <section className="space-y-2.5 border-t border-[#141311]/15 pt-5">
             <h3 className="font-poster font-black uppercase text-lg tracking-wide text-[#141311]">
               Quick desk actions
             </h3>

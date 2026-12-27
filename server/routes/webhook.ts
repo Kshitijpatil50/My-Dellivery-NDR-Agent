@@ -4,6 +4,7 @@ import type { AgentService } from '../agent/service.js';
 import type { DbStore } from '../db/types.js';
 import { sha256Hex } from '../safety/crypto.js';
 import { safeLog } from '../safety/mask.js';
+import type { TmsKeyManager } from '../tms/key-manager.js';
 import { NdrEventSchema } from '../types.js';
 
 const WebhookPayloadSchema = z.object({
@@ -13,7 +14,7 @@ const WebhookPayloadSchema = z.object({
   awb: z.string().optional(),
 });
 
-export function createWebhookHandler(db: DbStore, agent: AgentService) {
+export function createWebhookHandler(db: DbStore, agent: AgentService, keyManager?: TmsKeyManager) {
   return async (req: Request, res: Response): Promise<void> => {
     const parsed = WebhookPayloadSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -27,7 +28,9 @@ export function createWebhookHandler(db: DbStore, agent: AgentService) {
       return;
     }
 
-    const apiKey = process.env.TMS_API_KEY?.trim();
+    const apiKey =
+      process.env.TMS_API_KEY?.trim() ||
+      (keyManager ? (await keyManager.resolveActiveKey()).apiKey : null);
     if (!apiKey) {
       res.status(200).json({ ok: true, deferred: true, reason: 'TMS_API_KEY not configured' });
       return;

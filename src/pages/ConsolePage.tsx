@@ -137,6 +137,7 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
   const [ticking, setTicking] = useState(false);
   const [showSafetyDrawer, setShowSafetyDrawer] = useState(false);
   const [seedingDemo, setSeedingDemo] = useState(false);
+  const [generatingKey, setGeneratingKey] = useState(false);
 
   // Create Sandbox NDR modal
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -241,7 +242,7 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
       setActionMsg(
         data.note
           ? `${data.note} (${data.reminders_processed} reminders checked)`
-          : `Tick done: ${data.started} started · ${data.skipped} skipped · ${data.reminders_processed} reminders`
+          : `Tick done: ${data.started} started · ${data.duplicates_ignored ?? data.skipped} duplicates ignored · ${data.pages_scanned} page${data.pages_scanned === 1 ? '' : 's'} · ${data.reminders_processed} reminders`
       );
       await fetchListAndOverview();
     } catch (err) {
@@ -350,6 +351,23 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
       setError(err instanceof Error ? err.message : 'Demo batch seed failed.');
     } finally {
       setSeedingDemo(false);
+    }
+  }, [fetchListAndOverview]);
+
+  const handleGenerateTmsKey = useCallback(async () => {
+    setGeneratingKey(true);
+    setError(null);
+    setActionMsg(null);
+    try {
+      const res = await fetch('/api/console/tms/key', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not generate TMS sandbox key.');
+      await fetchListAndOverview();
+      setActionMsg(data.note || 'Sandbox TMS key updated.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to generate TMS key.');
+    } finally {
+      setGeneratingKey(false);
     }
   }, [fetchListAndOverview]);
 
@@ -554,14 +572,29 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
                     Calls: {m?.llm_calls ?? 0} · Total: ₹{(m?.total_llm_cost_inr ?? 0).toFixed(4)}
                   </p>
                 </div>
-                <p className="text-[11px] text-[#EDE5D5]/75 border-t border-[#FCF9F2]/15 pt-1.5">
-                  Storage:{' '}
-                  <span className="font-semibold text-[#FCF9F2]">
-                    {overview?.storage_mode === 'firestore'
-                      ? 'Firestore'
-                      : 'Preview in-memory (upgrade Firebase project for server-side Firestore)'}
-                  </span>
-                </p>
+                <div className="space-y-1 text-[11px] text-[#EDE5D5]/75 border-t border-[#FCF9F2]/15 pt-1.5">
+                  <p>
+                    TMS:{' '}
+                    <span className="font-mono font-semibold text-[#FCF9F2]">
+                      {overview?.tms_configured
+                        ? `${overview.tms_key_masked || 'connected'} (${overview.tms_key_source})`
+                        : 'pending key'}
+                    </span>
+                    {overview?.poller.last_poll_at
+                      ? ` · Polled +${overview.poller.last_started} (${overview.poller.last_duplicates_ignored} dup)`
+                      : overview?.poller.enabled
+                        ? ' · Poller active'
+                        : ''}
+                  </p>
+                  <p>
+                    Storage:{' '}
+                    <span className="font-semibold text-[#FCF9F2]">
+                      {overview?.storage_mode === 'firestore'
+                        ? 'Firestore'
+                        : 'Preview in-memory (upgrade Firebase project for server-side Firestore)'}
+                    </span>
+                  </p>
+                </div>
               </div>
             </div>
           </section>
@@ -1229,6 +1262,9 @@ export function ConsolePage({ onNavigate }: ConsolePageProps) {
         seeding={seedingDemo}
         onExportCsv={handleExportCsv}
         filteredCount={sortedConversations.length}
+        overview={overview}
+        onGenerateTmsKey={handleGenerateTmsKey}
+        generatingKey={generatingKey}
       />
     </div>
   );

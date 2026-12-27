@@ -10,9 +10,10 @@ import { createConsoleHandlers } from './server/routes/console.js';
 import { createConsoleToolsHandlers } from './server/routes/console-tools.js';
 import { createEvalHandlers } from './server/routes/eval.js';
 import { handleAdminProbe } from './server/routes/probe.js';
-import { createTickHandlers } from './server/routes/tick.js';
+import { createTickHandlers, getPollStatus, runIngestionTick, startBackgroundPoller } from './server/routes/tick.js';
 import { createWebhookHandler } from './server/routes/webhook.js';
 import { TmsClient } from './server/tms/client.js';
+import { TmsKeyManager } from './server/tms/key-manager.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,22 +37,40 @@ async function startServer(): Promise<void> {
   app.use(express.json({ limit: '1mb' }));
 
   const db = getDbStore();
-  const tms = new TmsClient({ db });
+  const keyManager = new TmsKeyManager({ db });
+  const tms = new TmsClient({ db, baseUrl: keyManager.getBaseUrl() });
   const llm = new GeminiFallbackClient(db);
   const agent = new AgentService({ db, tms, llm });
 
+  const pollerEnabled = process.env.POLLER_ENABLED !== 'false';
+  const rawInterval = Number(process.env.POLLER_INTERVAL_MS);
+  const pollerIntervalMs = Number.isFinite(rawInterval) && rawInterval >= 15_000 ? rawInterval : 60_000;
+
   const evalHandlers = createEvalHandlers(agent, tms);
-  const tickHandlers = createTickHandlers(db, tms, agent);
-  const consoleHandlers = createConsoleHandlers(db, tms, agent);
+  const tickHandlers = createTickHandlers(db, tms, agent, keyManager);
+  const consoleHandlers = createConsoleHandlers(db, tms, agent, keyManager, {
+    enabled: pollerEnabled,
+    intervalMs: pollerIntervalMs,
+  });
   const consoleTools = createConsoleToolsHandlers(db);
-  const webhookHandler = createWebhookHandler(db, agent);
+  const webhookHandler = createWebhookHandler(db, agent, keyManager);
 
   // Health
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', async (_req, res) => {
+    const [keyStatus, pollStatus] = await Promise.all([
+      keyManager.getStatus(),
+      getPollStatus(db),
+    ]);
     res.json({
       ok: true,
       service: 'dellivery-ndr-rescue',
       storage_mode: getStorageMode(),
+      tms_base_url: keyStatus.base_url,
+      tms_configured: keyStatus.configured,
+      tms_key_source: keyStatus.source,
+      tms_key_masked: keyStatus.masked,
+      poller_enabled: pollerEnabled,
+      poller_last_poll_at: pollStatus?.last_poll_at ?? null,
       eval_hooks_enabled: process.env.EVAL_HOOKS_ENABLED === 'true',
       time: new Date().toISOString(),
     });
@@ -79,6 +98,7 @@ async function startServer(): Promise<void> {
   app.post('/api/console/conversations/:id/messages', consoleHandlers.sendHumanMessage);
   app.post('/api/console/conversations/:id/notes', consoleTools.addInternalNote);
   app.post('/api/console/chat/:id/messages', consoleHandlers.sendCustomerMessage);
+  app.post('/api/console/tms/key', consoleHandlers.provisionTmsKey);
   app.post('/api/console/sandbox/ndr', consoleHandlers.createSandboxNdr);
   app.post('/api/console/sandbox/seed-demo', consoleTools.seedDemoBatch);
   app.post('/api/console/safety-test', consoleTools.testSafetyAndParsers);
@@ -133,6 +153,53 @@ async function startServer(): Promise<void> {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Dellivery NDR Rescue server listening on http://localhost:${PORT} (storage=${getStorageMode()})`);
+
+    let pollerHandle: { stop: () => void } | null = null;
+    const stopPoller = () => {
+      pollerHandle?.stop();
+    };
+    process.once('SIGTERM', stopPoller);
+    process.once('SIGINT', stopPoller);
+
+    const autoProvision = process.env.TMS_AUTO_PROVISION !== 'false';
+    void keyManager
+      .getOrProvisionKey({ autoProvision })
+      .then(({ apiKey, source }) => {
+        if (apiKey) {
+          console.log(`[tms] Active TMS API key ready (source=${source}).`);
+        }
+        if (pollerEnabled && apiKey) {
+          // Run one bounded initial poll so open NDRs begin syncing immediately
+          void runIngestionTick(db, tms, agent, {
+            keyManager,
+            maxNewPerTick: 5,
+            perPage: 50,
+          }).catch((err) => {
+            console.warn('[tms] Initial poll skipped:', err instanceof Error ? err.message : 'unknown');
+          });
+          pollerHandle = startBackgroundPoller({
+            db,
+            tms,
+            agent,
+            keyManager,
+            intervalMs: pollerIntervalMs,
+            maxNewPerTick: 5,
+          });
+        }
+      })
+      .catch((err) => {
+        console.warn('[tms] Could not auto-provision sandbox key on boot:', err instanceof Error ? err.message : 'unknown');
+        if (pollerEnabled) {
+          pollerHandle = startBackgroundPoller({
+            db,
+            tms,
+            agent,
+            keyManager,
+            intervalMs: pollerIntervalMs,
+            maxNewPerTick: 5,
+          });
+        }
+      });
   });
 }
 

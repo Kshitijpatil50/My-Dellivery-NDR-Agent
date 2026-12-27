@@ -83,6 +83,22 @@ export interface ShipmentView {
 export interface OverviewResponse {
   storage_mode: 'firestore' | 'ephemeral-preview';
   tms_configured: boolean;
+  tms_key_source: 'env' | 'generated' | 'none';
+  tms_key_masked: string | null;
+  tms_base_url: string;
+  poller: {
+    enabled: boolean;
+    interval_ms: number;
+    last_poll_at: string | null;
+    last_status: 'ok' | 'error' | 'unconfigured';
+    last_started: number;
+    last_skipped: number;
+    last_duplicates_ignored: number;
+    last_reminders_processed: number;
+    last_pages_scanned: number;
+    last_next_page: number | null;
+    last_error: string | null;
+  };
   metrics: {
     contacted: number;
     resolved: number;
