@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { GeminiFallbackClient } from './server/agent/llm.js';
 import { AgentService } from './server/agent/service.js';
 import { getDbStore, getStorageMode } from './server/db/index.js';
+import { persistState } from './server/db/redis-snapshot.js';
 import { createConsoleHandlers } from './server/routes/console.js';
 import { createConsoleToolsHandlers } from './server/routes/console-tools.js';
 import { createEvalHandlers } from './server/routes/eval.js';
@@ -31,10 +32,11 @@ if (!process.env.ENCRYPTION_KEY?.trim()) {
   console.warn('[boot] ENCRYPTION_KEY unset; generated ephemeral preview-only key (set in Secrets for persistence).');
 }
 
-async function startServer(): Promise<void> {
+export async function startServer(): Promise<express.Express> {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+  app.use('/api', persistState);
 
   const db = getDbStore();
   const keyManager = new TmsKeyManager({ db });
@@ -129,6 +131,8 @@ async function startServer(): Promise<void> {
     next(err);
   });
 
+  if (process.env.VERCEL) return app;
+
   if (!isProduction) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -201,9 +205,37 @@ async function startServer(): Promise<void> {
         }
       });
   });
+  return app;
 }
 
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+let cachedAppPromise: Promise<express.Express> | null = null;
+
+function getApp(): Promise<express.Express> {
+  if (!cachedAppPromise) {
+    cachedAppPromise = startServer().catch((err) => {
+      cachedAppPromise = null;
+      throw err;
+    });
+  }
+  return cachedAppPromise;
+}
+
+export default async function handler(req: express.Request, res: express.Response): Promise<void> {
+  const app = await getApp();
+  const parsed = new URL(req.url || '/', 'http://localhost');
+  if (parsed.searchParams.has('__path')) {
+    const subPath = (parsed.searchParams.get('__path') || '').replace(/^\/+/, '');
+    parsed.searchParams.delete('__path');
+    parsed.searchParams.delete('path');
+    const rest = parsed.searchParams.toString();
+    req.url = `/api/${subPath}${rest ? `?${rest}` : ''}`;
+  }
+  app(req, res);
+}
+
+if (!process.env.VERCEL) {
+  startServer().catch((err) => {
+    console.error('Failed to start server:', err);
+    process.exit(1);
+  });
+}

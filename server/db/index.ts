@@ -1,16 +1,16 @@
 import { MemoryDbStore } from './memory-store.js';
+import { hasRedisConfig } from './redis-snapshot.js';
 import type { DbStore } from './types.js';
 
 let singletonDb: DbStore | null = null;
 
 /**
- * NOTE: Provisioned Firebase project `strange-outcome-l6rpq` is currently
- * Google-hosted (Starter Tier), where server-side `firebase-admin` Firestore
- * access is unavailable until upgraded to a user-owned project with
- * `roles/datastore.user`. Until upgraded, this returns the in-memory store
- * and surfaces `storageMode: 'ephemeral-preview'` explicitly in API responses.
+ * Uses MemoryDbStore directly in local preview, or hydrates/persists it as a
+ * single Upstash Redis snapshot via `persistState` when KV/Upstash REST env
+ * vars are set (reporting `storage_mode: 'redis-snapshot'`).
  */
-export function getStorageMode(): 'firestore' | 'ephemeral-preview' {
+export function getStorageMode(): 'firestore' | 'redis-snapshot' | 'ephemeral-preview' {
+  if (hasRedisConfig()) return 'redis-snapshot';
   return 'ephemeral-preview';
 }
 
